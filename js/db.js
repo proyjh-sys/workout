@@ -334,6 +334,16 @@ export async function addProtein(date, grams) {
 export function updateProtein(id, patch) {
   return db.protein.update(id, { ...patch, updatedAt: nowIso() });
 }
+/** 기간 안 날짜별 단백질 합계 { 'YYYY-MM-DD': { grams, n } } */
+export async function proteinByDate(from, to) {
+  const map = {};
+  await db.protein.where('date').between(from, to, true, true).each((p) => {
+    const d = (map[p.date] ||= { grams: 0, n: 0 });
+    d.grams += Number(p.grams) || 0;
+    d.n++;
+  });
+  return map;
+}
 export function deleteProtein(id) {
   return db.protein.delete(id);
 }

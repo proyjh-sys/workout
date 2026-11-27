@@ -118,7 +118,7 @@ export async function exportCSV() {
   const wmap = Object.fromEntries(workouts.map((w) => [w.id, w]));
 
   const head = ['날짜', '종류', '운동', '부위', '세트', '무게(kg)', '입력 무게', '단위', '횟수', 'RPE', '강도',
-    '시간(분)', '거리(km)', '평균심박', '칼로리', '체중(kg)', '허리(cm)', 'BMI', '수면(1~5)', '피로(1~5)', '통증', '메모'];
+    '시간(분)', '거리(km)', '평균심박', '칼로리', '체중(kg)', '허리(cm)', 'BMI', '수면(1~5)', '피로(1~5)', '통증', '메모', '단백질(g)', '골격근량(kg)', '체지방률(%)'];
   const blank = (n) => Array(n).fill('');
   const rows = [];
   for (const s of sets.filter((s) => s.done)) {
@@ -137,11 +137,22 @@ export async function exportCSV() {
     });
   }
   for (const b of await db.body.toArray()) {
-    rows.push({ sort: b.date + '0', cells: [b.date, '신체', ...blank(13), b.weightKg ?? '', b.waistCm ?? '', b.bmi ?? '', '', '', '', ''] });
+    rows.push({ sort: b.date + '0', cells: [b.date, '신체', ...blank(13), b.weightKg ?? '', b.waistCm ?? '', b.bmi ?? '', '', '', '', '', '', b.muscleKg ?? '', b.fatPct ?? ''] });
   }
   for (const c of await db.conditions.toArray()) {
     const pains = (c.pains || []).map((p) => `${p.part}(${['', '약함', '중간', '심함'][p.level]})`).join(' ');
     rows.push({ sort: c.date + '0', cells: [c.date, '컨디션', ...blank(16), c.sleep ?? '', c.fatigue ?? '', pains, c.note ?? ''] });
+  }
+  // 단백질: 날짜별 합계 (마지막 칸)
+  const pBy = {};
+  for (const p of await db.protein.toArray()) {
+    const d = (pBy[p.date] ||= { grams: 0, list: [] });
+    d.grams += Number(p.grams) || 0;
+    d.list.push(p);
+  }
+  for (const [date, v] of Object.entries(pBy)) {
+    const detail = v.list.sort((a, b) => a.order - b.order).map((p, i) => `${i + 1}회 ${p.grams}g`).join(' ');
+    rows.push({ sort: date + '0', cells: [date, '단백질', ...blank(19), detail, Math.round(v.grams * 10) / 10] });
   }
   rows.sort((a, b) => a.sort.localeCompare(b.sort));
   const csv = '﻿' + [head, ...rows.map((r) => r.cells)].map((r) => r.map(esc).join(',')).join('\n');

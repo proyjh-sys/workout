@@ -412,3 +412,9 @@ main.no-tabs { padding-bottom: calc(var(--safe-b) + 24px); }
 .protein-row:first-of-type { border-top: 0; }
 .protein-no { width: 36px; font-weight: 700; color: var(--muted); }
 .protein-row .stepper { flex: 1; }
+.dot.protein { background: var(--protein); }
+.workout-card.protein { border-left-color: var(--protein); cursor: pointer; }
+.badge.protein { background: var(--protein-soft); color: var(--protein); }
+.stat-row.four { grid-template-columns: repeat(4, 1fr); }
+.stat-row.four .stat b { font-size: 24px; }
+.change-row { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; margin: 8px 2px 4px; }

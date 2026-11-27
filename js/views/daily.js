@@ -39,6 +39,8 @@ export function bodyText(b) {
     b.weightKg != null ? `체중 ${fmtNum(b.weightKg)}kg` : null,
     b.bmi != null ? `BMI ${fmtNum(b.bmi)}(${bmiLabel(b.bmi)})` : null,
     b.waistCm != null ? `허리 ${fmtNum(b.waistCm)}cm` : null,
+    b.muscleKg != null ? `골격근량 ${fmtNum(b.muscleKg)}kg` : null,
+    b.fatPct != null ? `체지방률 ${fmtNum(b.fatPct)}%` : null,
   ].filter(Boolean).join(' · ');
 }
 
@@ -63,7 +65,9 @@ export function DailyPanel({ date }) {
     const lastW = prev.find((b) => b.weightKg != null)?.weightKg ?? 70;
     const lastWaist = prev.find((b) => b.waistCm != null)?.waistCm ?? 80;
     const lastBmi = prev.find((b) => b.bmi != null)?.bmi ?? 22;
-    return { body, cond, lastW, lastWaist, lastBmi };
+    const lastMuscle = prev.find((b) => b.muscleKg != null)?.muscleKg ?? 30;
+    const lastFat = prev.find((b) => b.fatPct != null)?.fatPct ?? 20;
+    return { body, cond, lastW, lastWaist, lastBmi, lastMuscle, lastFat };
   }, [date]);
   if (!d) return html`<div></div>`;
   const { body, cond } = d;
@@ -108,7 +112,25 @@ export function DailyPanel({ date }) {
             <button class="link small-link" onClick=${() => saveBody(date, { bmi: null })}>지우기</button>
           </div>`
         : html`<button class="btn full" onClick=${() => saveBody(date, { bmi: d.lastBmi })}>+ BMI 입력</button>`}
-      <p class="hint">체중은 kg, 허리는 cm · 숫자를 누르면 직접 입력</p>
+      <div class="two-col">
+        <div>
+          <div class="field-label">골격근량</div>
+          ${body?.muscleKg != null
+            ? html`<${Stepper} label="골격근량 (kg)" value=${body.muscleKg} step=${0.1} unit="kg" display=${(v) => `${fmtNum(v)}`}
+                onChange=${(v) => saveBody(date, { muscleKg: Math.round(v * 10) / 10 })} />
+              <button class="link small-link" onClick=${() => saveBody(date, { muscleKg: null })}>지우기</button>`
+            : html`<button class="btn full" onClick=${() => saveBody(date, { muscleKg: d.lastMuscle })}>+ 골격근량</button>`}
+        </div>
+        <div>
+          <div class="field-label">체지방률</div>
+          ${body?.fatPct != null
+            ? html`<${Stepper} label="체지방률 (%)" value=${body.fatPct} step=${0.1} unit="%" display=${(v) => `${fmtNum(v)}`}
+                onChange=${(v) => saveBody(date, { fatPct: Math.round(v * 10) / 10 })} />
+              <button class="link small-link" onClick=${() => saveBody(date, { fatPct: null })}>지우기</button>`
+            : html`<button class="btn full" onClick=${() => saveBody(date, { fatPct: d.lastFat })}>+ 체지방률</button>`}
+        </div>
+      </div>
+      <p class="hint">체중·골격근량은 kg, 허리는 cm, 체지방률은 % · 골격근량·체지방률·BMI는 인바디 결과지 값을 입력 · 숫자를 누르면 직접 입력</p>
 
       <div class="field-label">수면 상태</div>
       <${Scale5} value=${cond?.sleep} labels=${SLEEP} onChange=${(v) => saveCondition(date, { sleep: v })} />

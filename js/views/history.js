@@ -1,14 +1,16 @@
 // ② 기록 탭: 달력 + 날짜별 상세
 import { html, useState } from '../vendor/preact-htm.mjs';
-import { db, useLive, useExercises, loadWorkoutDetails, deleteWorkout, isEmptyWorkout, getSetting } from '../db.js';
+import {
+  db, useLive, useExercises, loadWorkoutDetails, deleteWorkout, isEmptyWorkout, getSetting, proteinByDate, DEFAULT_PROTEIN_GOAL,
+} from '../db.js';
 import { confirmDialog, toast } from '../ui.js';
 import { WorkoutSummary } from '../components.js';
-import { startStrength, startCardio, openWorkout } from './today.js';
+import { startStrength, startCardio, startProtein, openWorkout } from './today.js';
 import { saveWorkoutAsRoutine } from './routines.js';
 import { DailyFold } from './today.js';
 import { conditionText, bodyText } from './daily.js';
 import { rpeLabel } from '../util.js';
-import { todayStr, toDateStr, fmtDate } from '../util.js';
+import { todayStr, toDateStr, fmtDate, fmtNum } from '../util.js';
 
 const WEEK = ['월', '화', '수', '목', '금', '토', '일'];
 
@@ -34,6 +36,7 @@ export function HistoryView() {
       if (await isEmptyWorkout(w)) continue; // 시작만 하고 세트가 없는 기록은 점 표시 안 함
       (map[w.date] ||= new Set()).add(w.type);
     }
+    for (const d of Object.keys(await proteinByDate(from, to))) (map[d] ||= new Set()).add('protein');
     return map;
   }, [from, to], {});
 
@@ -74,11 +77,12 @@ export function HistoryView() {
                 <span class="dots">
                   ${types?.has('strength') && html`<i class="dot strength"></i>`}
                   ${types?.has('cardio') && html`<i class="dot cardio"></i>`}
+                  ${types?.has('protein') && html`<i class="dot protein"></i>`}
                 </span>
               </button>`;
           })}
         </div>
-        <div class="legend"><span><i class="dot strength"></i>근력</span><span><i class="dot cardio"></i>유산소</span></div>
+        <div class="legend"><span><i class="dot strength"></i>근력</span><span><i class="dot cardio"></i>유산소</span><span><i class="dot protein"></i>단백질</span></div>
       </div>
 
       <${DayDetail} date=${sel} />
@@ -93,6 +97,11 @@ function DayDetail({ date }) {
     const b = await db.body.where('date').equals(date).first();
     return [conditionText(c), bodyText(b)].filter(Boolean).join(' · ');
   }, [date], '');
+  const protein = useLive(async () => {
+    const list = (await db.protein.where('date').equals(date).toArray()).sort((a, b) => a.order - b.order);
+    const goal = await getSetting('proteinGoal', DEFAULT_PROTEIN_GOAL);
+    return { list, goal, total: list.reduce((n, p) => n + (Number(p.grams) || 0), 0) };
+  }, [date]);
   const today = todayStr();
 
   const remove = async (w) => {
@@ -125,10 +134,20 @@ function DayDetail({ date }) {
           <button class="btn small danger-ghost" onClick=${() => remove(w)}>삭제</button>
         </div>
       <//>`)}
+    ${protein?.list.length > 0 && html`
+      <div class="card workout-card protein" onClick=${() => startProtein(date)}>
+        <div class="wc-head">
+          <span class="badge protein">단백질</span>
+          <span class="wc-meta">${fmtNum(protein.total)}g / ${protein.goal}g · ${Math.round((protein.total / (protein.goal || 1)) * 100)}%
+            ${protein.total >= protein.goal ? ' 🎉' : ''}</span>
+        </div>
+        <div class="wc-sets">${protein.list.map((p, i) => html`<span class="chip">${i + 1}회 ${fmtNum(p.grams)}g</span>`)}</div>
+      </div>`}
     ${date <= today && html`
       <div class="add-past">
         <button class="btn" onClick=${() => startStrength(date)}>+ 근력 추가</button>
         <button class="btn" onClick=${() => startCardio(date)}>+ 유산소 추가</button>
+        ${!protein?.list.length && html`<button class="btn" onClick=${() => startProtein(date)}>+ 단백질</button>`}
       </div>
       <div class="spacer"></div>
       <${DailyFold} date=${date} key=${date} />`}`;

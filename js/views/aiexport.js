@@ -1,7 +1,7 @@
 // AI 코치용 내보내기: 기간을 고르면 Claude에 붙여넣기 좋은 텍스트를 만들어 복사
 // (앱에 AI를 연결하지 않고, API 키도 쓰지 않아요)
 import { html, useState } from '../vendor/preact-htm.mjs';
-import { db, useLive, getSetting } from '../db.js';
+import { db, useLive, getSetting, proteinByDate, DEFAULT_PROTEIN_GOAL } from '../db.js';
 import { TopBar } from '../components.js';
 import { toast } from '../ui.js';
 import { epley, round1, isAssisted } from '../progress.js';
@@ -45,6 +45,9 @@ export async function buildCoachText(days) {
   const conds = await db.conditions.where('date').between(from, to, true, true).toArray();
   const condBy = Object.fromEntries(conds.map((c) => [c.date, c]));
   const goal = { ...DEFAULT_GOAL, ...(await getSetting('weeklyGoal', {})) };
+  const protein = await proteinByDate(from, to);
+  const proteinGoal = await getSetting('proteinGoal', DEFAULT_PROTEIN_GOAL);
+  const pDays = Object.values(protein);
 
   const L = [];
   L.push(REQUEST, '', '---', `# 운동 기록 (${from} ~ ${to}, ${days}일)`, '');
@@ -55,6 +58,10 @@ export async function buildCoachText(days) {
   L.push('## 요약');
   L.push(`- 근력 ${strengthDays}회, 총 ${sets.length}세트 / 유산소 ${cardio.length}회, 총 ${cardioMin}분`);
   L.push(`- 주간 목표: 근력 ${goal.strengthCount}회, 유산소 ${goal.cardioMin}분`);
+  if (pDays.length) {
+    const avg = Math.round(pDays.reduce((n, v) => n + v.grams, 0) / pDays.length);
+    L.push(`- 단백질: 하루 목표 ${proteinGoal}g / 기록한 ${pDays.length}일 평균 ${avg}g, 목표 달성 ${pDays.filter((v) => v.grams >= proteinGoal).length}일`);
+  }
 
   // 주별 달성
   L.push('', '## 주별 운동량 (월요일 시작)');
@@ -63,7 +70,9 @@ export async function buildCoachText(days) {
     const ss = sets.filter((s) => s.date >= w && s.date <= end);
     const st = new Set(ss.map((s) => s.workoutId)).size;
     const cm = cardio.filter((c) => c.date >= w && c.date <= end).reduce((n, c) => n + (c.durationMin || 0), 0);
-    L.push(`- ${w} 주: 근력 ${st}회(${ss.length}세트), 유산소 ${cm}분`);
+    const pw = Object.entries(protein).filter(([d]) => d >= w && d <= end).map(([, v]) => v.grams);
+    const pt = pw.length ? `, 단백질 하루 평균 ${Math.round(pw.reduce((a, b) => a + b, 0) / pw.length)}g(${pw.length}일 기록)` : '';
+    L.push(`- ${w} 주: 근력 ${st}회(${ss.length}세트), 유산소 ${cm}분${pt}`);
   }
 
   // 부위별 세트
@@ -101,7 +110,7 @@ export async function buildCoachText(days) {
 
   // 날짜별 상세
   L.push('', '## 날짜별 기록');
-  const days2 = [...new Set([...workouts.map((w) => w.date), ...conds.map((c) => c.date)])].sort();
+  const days2 = [...new Set([...workouts.map((w) => w.date), ...conds.map((c) => c.date), ...Object.keys(protein)])].sort();
   for (const d of days2) {
     const c = condBy[d];
     const ws = workouts.filter((w) => w.date === d);
@@ -125,13 +134,14 @@ export async function buildCoachText(days) {
         lines.push(`- 유산소: ${cardioLabel(cc.kind)} ${cc.durationMin}분${extra ? ` (${extra})` : ''}${cc.note ? ` 메모: ${cc.note}` : ''}`);
       }
     }
+    if (protein[d]) lines.push(`- 단백질: ${fmtNum(protein[d].grams)}g (${protein[d].n}회, 목표 ${proteinGoal}g)`);
     const ct = conditionText(c);
     if (!lines.length && !ct) continue;
     L.push(`### ${d} (${wd(d)})${ct ? ` — ${ct}` : ''}`, ...lines);
   }
 
   // 신체
-  L.push('', '## 신체 기록 (BMI는 직접 입력한 값, 판정은 대한비만학회 기준)');
+  L.push('', '## 신체 기록 (BMI·골격근량·체지방률은 직접 입력한 인바디 등 측정값, BMI 판정은 대한비만학회 기준)');
   if (body.length) for (const b of body) { const t = bodyText(b); if (t) L.push(`- ${b.date}: ${t}`); }
   else L.push('- 기록 없음');
 

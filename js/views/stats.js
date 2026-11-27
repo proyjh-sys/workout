@@ -1,6 +1,6 @@
 // ③ 통계 탭: 주간 운동량, 부위별 세트, 운동별 추이, 개인 최고 기록
 import { html, useState, useEffect, useRef } from '../vendor/preact-htm.mjs';
-import { db, useLive, useExercises, getSetting } from '../db.js';
+import { db, useLive, useExercises, getSetting, proteinByDate, DEFAULT_PROTEIN_GOAL } from '../db.js';
 import { epley, round1, isAssisted } from '../progress.js';
 import { bmiLabel, bmiKind } from './daily.js';
 import { todayStr, addDays, parseDate, toDateStr, fmtShort, fmtNum, PARTS, partLabel, toUnit, fmtSetWeight } from '../util.js';
@@ -89,14 +89,37 @@ async function loadStats(from, to) {
 
   // 신체: 주마다 마지막으로 잰 값 (운동량 그래프와 같은 주 단위로 비교)
   const body = (await db.body.where('date').between(from, to, true, true).toArray()).sort((a, b) => a.date.localeCompare(b.date));
-  const bodyWk = Object.fromEntries(weeks.map((w) => [w, { weightKg: null, waistCm: null, bmi: null }]));
+  const bodyWk = Object.fromEntries(weeks.map((w) => [w, { weightKg: null, waistCm: null, bmi: null, muscleKg: null, fatPct: null }]));
   for (const b of body) {
     const k = mondayOf(b.date);
     if (!bodyWk[k]) continue;
     if (b.weightKg != null) bodyWk[k].weightKg = b.weightKg;
     if (b.waistCm != null) bodyWk[k].waistCm = b.waistCm;
     if (b.bmi != null) bodyWk[k].bmi = b.bmi;
+    if (b.muscleKg != null) bodyWk[k].muscleKg = b.muscleKg;
+    if (b.fatPct != null) bodyWk[k].fatPct = b.fatPct;
   }
+  // 골격근량·체지방률: 기간 처음과 마지막 측정값
+  const firstLast = (key) => {
+    const xs = body.filter((b) => b[key] != null);
+    return xs.length ? { first: xs[0], last: xs[xs.length - 1], n: xs.length } : null;
+  };
+  const muscle = firstLast('muscleKg');
+  const fat = firstLast('fatPct');
+
+  // 단백질: 주마다 '기록한 날' 하루 평균, 목표 달성일 수
+  const proteinGoal = await getSetting('proteinGoal', DEFAULT_PROTEIN_GOAL);
+  const protein = await proteinByDate(from, to);
+  const proteinWk = Object.fromEntries(weeks.map((w) => [w, { sum: 0, days: 0, hit: 0, avg: null }]));
+  for (const [d, v] of Object.entries(protein)) {
+    const x = proteinWk[mondayOf(d)];
+    if (!x) continue;
+    x.sum += v.grams; x.days++;
+    if (v.grams >= proteinGoal) x.hit++;
+  }
+  for (const x of Object.values(proteinWk)) if (x.days) x.avg = Math.round(x.sum / x.days);
+  const proteinDays = Object.values(protein);
+  const proteinAvg = proteinDays.length ? Math.round(proteinDays.reduce((n, v) => n + v.grams, 0) / proteinDays.length) : null;
 
   // 컨디션과 운동 강도: 날짜별
   const conds = await db.conditions.where('date').between(from, to, true, true).toArray();
@@ -120,6 +143,9 @@ async function loadStats(from, to) {
   return {
     weeks, wk, byPart, exCount, sets, bodyWk, hasBody: body.length > 0, dailyList, hasCond: conds.length > 0,
     lastBmi, firstBmi, hasBmi: bmis.length > 0,
+    muscle, fat,
+    proteinWk, proteinGoal, proteinAvg, hasProtein: proteinDays.length > 0,
+    proteinHit: proteinDays.filter((v) => v.grams >= proteinGoal).length, proteinDayCount: proteinDays.length,
     totals: {
       strength: Object.values(wk).reduce((n, v) => n + v.strength, 0),
       sets: sets.length,
@@ -164,16 +190,18 @@ export function StatsView() {
 
       ${s && html`
         <div class="card">
-          <div class="stat-row">
+          <div class="stat-row four">
             <div class="stat"><b>${s.totals.strength}</b><span>근력 회</span></div>
             <div class="stat"><b>${s.totals.sets}</b><span>세트</span></div>
             <div class="stat"><b>${s.totals.cardioMin}</b><span>유산소 분</span></div>
+            <div class="stat"><b>${s.proteinAvg ?? '-'}</b><span>단백질 g/일</span></div>
           </div>
         </div>
 
         <${WeeklyCharts} s=${s} key=${from} />
         <${PartChart} s=${s} key=${'p' + from} />
         <${ExerciseTrend} s=${s} exMap=${exMap} unit=${unit} />
+        <${ProteinChart} s=${s} key=${'pr' + from} />
         <${BodyChart} s=${s} key=${'b' + from} />
         <${CondChart} s=${s} key=${'c' + from} />
       `}
@@ -330,11 +358,72 @@ function PRList({ exMap }) {
       </div>`}`;
 }
 
+/** 단백질 섭취(주별 하루 평균, 막대) + 체중(선): 같은 주 단위로 나란히 비교 */
+const BODY_LINES = [
+  { key: 'weightKg', label: '체중', unit: 'kg', color: '--accent' },
+  { key: 'muscleKg', label: '골격근량', unit: 'kg', color: '--strength' },
+  { key: 'fatPct', label: '체지방률', unit: '%', color: '--danger' },
+];
+let rememberedLine = 'weightKg';
+
+function ProteinChart({ s }) {
+  const [pick, setPickRaw] = useState(rememberedLine);
+  const setPick = (v) => { rememberedLine = v; setPickRaw(v); };
+  if (!s.hasProtein) return html`
+    <h2 class="section-title">단백질 섭취와 몸 변화</h2>
+    <div class="empty">오늘 탭 → '단백질기록'에 섭취량을 입력하면 여기에 그래프가 생겨요</div>`;
+  const labels = s.weeks.map(fmtShort);
+  // 막대(단백질)와 함께 볼 선: 체중 / 골격근량 / 체지방률 중 기록이 있는 것
+  const lines = BODY_LINES.filter((l) => s.weeks.some((w) => s.bodyWk[w][l.key] != null));
+  const line = lines.find((l) => l.key === pick) ?? lines[0];
+  const hasWeight = !!line;
+  return html`
+    <h2 class="section-title">단백질 섭취와 몸 변화</h2>
+    <div class="card">
+      ${lines.length > 1 && html`
+        <div class="chip-row">
+          ${lines.map((l) => html`<button class=${'mini-chip ' + (line.key === l.key ? 'on' : '')} onClick=${() => setPick(l.key)}>${l.label}</button>`)}
+        </div>`}
+      <${ChartBox} deps=${[s, line?.key]} height=${220} build=${() => ({
+        data: {
+          labels,
+          datasets: [
+            { type: 'bar', label: '단백질 하루 평균(g)', data: s.weeks.map((w) => s.proteinWk[w].avg), backgroundColor: css('--protein-soft'), borderColor: css('--protein'), borderWidth: 1, borderRadius: 4, yAxisID: 'y', order: 2 },
+            { type: 'line', label: `목표 ${s.proteinGoal}g`, data: s.weeks.map(() => s.proteinGoal), borderColor: css('--protein'), borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, yAxisID: 'y', order: 1 },
+            ...(hasWeight ? [{ type: 'line', label: `${line.label}(${line.unit})`, data: s.weeks.map((w) => s.bodyWk[w][line.key]), borderColor: css(line.color), backgroundColor: css(line.color), yAxisID: 'y1', spanGaps: true, tension: 0.25, pointRadius: 4, order: 0 }] : []),
+          ],
+        },
+        options: baseOpts({
+          plugins: { legend: { display: true, position: 'bottom', labels: { boxWidth: 10 } } },
+          scales: {
+            x: { grid: { display: false } },
+            y: { position: 'left', beginAtZero: true, title: { display: true, text: 'g' } },
+            ...(hasWeight ? { y1: { position: 'right', grid: { display: false }, title: { display: true, text: line.unit } } } : {}),
+          },
+        }),
+      })} />
+      <div class="hint">
+        목표 달성 <b>${s.proteinHit}</b> / 기록한 ${s.proteinDayCount}일 · 막대는 기록한 날 기준 하루 평균이에요.
+        ${!hasWeight && ' 체중·골격근량·체지방률을 입력하면 같은 그래프에 선으로 함께 보여요.'}
+      </div>
+    </div>`;
+}
+
+/** 기간 첫 측정 → 마지막 측정 변화 문구 */
+function changeText(fl, key, unit) {
+  const a = fl.first[key];
+  const b = fl.last[key];
+  if (fl.n < 2) return html`<b>${fmtNum(b)}${unit}</b>`;
+  const d = Math.round((b - a) * 10) / 10;
+  const sign = d > 0 ? '+' : '';
+  return html`${fmtNum(a)} → <b>${fmtNum(b)}${unit}</b> <span class="muted">(${sign}${fmtNum(d)})</span>`;
+}
+
 /** 신체 변화: 운동량 그래프와 같은 주 단위 */
 function BodyChart({ s }) {
   if (!s.hasBody) return html`
     <h2 class="section-title">신체 변화</h2>
-    <div class="empty">오늘 탭 → '컨디션 · 체중 기록'에서 체중·허리둘레를 입력하면 여기에 그래프가 생겨요</div>`;
+    <div class="empty">오늘 탭 → '컨디션 · 체중 기록'에서 체중·허리둘레·골격근량·체지방률을 입력하면 여기에 그래프가 생겨요</div>`;
   const labels = s.weeks.map(fmtShort);
   return html`
     <h2 class="section-title">신체 변화 (주별 마지막 측정값)</h2>
@@ -358,6 +447,30 @@ function BodyChart({ s }) {
         }),
       })} />
       <p class="hint">위의 주간 운동 그래프와 같은 주 단위라 함께 비교할 수 있어요.</p>
+      ${(s.muscle || s.fat) && html`
+        <div class="field-label">골격근량 · 체지방률 (인바디 값)</div>
+        <${ChartBox} deps=${[s]} height=${180} build=${() => ({
+          type: 'line',
+          data: {
+            labels,
+            datasets: [
+              ...(s.muscle ? [{ label: '골격근량(kg)', data: s.weeks.map((w) => s.bodyWk[w].muscleKg), borderColor: css('--strength'), backgroundColor: css('--strength'), yAxisID: 'y', spanGaps: true, tension: 0.25, pointRadius: 4 }] : []),
+              ...(s.fat ? [{ label: '체지방률(%)', data: s.weeks.map((w) => s.bodyWk[w].fatPct), borderColor: css('--danger'), backgroundColor: css('--danger'), yAxisID: 'y1', spanGaps: true, tension: 0.25, pointRadius: 4 }] : []),
+            ],
+          },
+          options: baseOpts({
+            plugins: { legend: { display: true, position: 'bottom', labels: { boxWidth: 10 } } },
+            scales: {
+              x: { grid: { display: false } },
+              y: { display: !!s.muscle, position: 'left', title: { display: true, text: 'kg' } },
+              y1: { display: !!s.fat, position: 'right', grid: { display: false }, title: { display: true, text: '%' } },
+            },
+          }),
+        })} />
+        <div class="change-row">
+          ${s.muscle && html`<span>💪 골격근량 ${changeText(s.muscle, 'muscleKg', 'kg')}</span>`}
+          ${s.fat && html`<span>🔥 체지방률 ${changeText(s.fat, 'fatPct', '%')}</span>`}
+        </div>`}
       ${s.hasBmi && html`
         <div class="field-label">BMI (직접 입력한 값)</div>
         <${ChartBox} deps=${[s]} height=${150} build=${() => ({
