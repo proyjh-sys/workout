@@ -6,9 +6,9 @@
 import Dexie, { liveQuery } from './vendor/dexie.mjs';
 import { useState, useEffect } from './vendor/preact-htm.mjs';
 import { uuid, nowIso, todayStr } from './util.js';
-import { SEED_EXERCISES } from './seed.js';
+import { SEED_EXERCISES, ADDED_EXERCISES } from './seed.js';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const db = new Dexie('workout-log');
 
@@ -24,22 +24,39 @@ db.version(1).stores({
   settings: 'key',
 });
 
+// v2: 단백질 기록 표 추가 (기존 기록은 그대로 유지)
+db.version(2).stores({
+  protein: 'id, date',
+});
+
+function seedRow([part, name, opts = {}], t) {
+  return {
+    id: uuid(), name, part,
+    incrementKg: opts.inc ?? 2.5,
+    repUnit: opts.sec ? 'sec' : 'reps',
+    defaultWeightKg: opts.bw ? 0 : null,
+    favorite: false, archived: false, builtIn: true,
+    createdAt: t, updatedAt: t,
+  };
+}
+
 // 데이터베이스를 처음 만들 때 한 번만 기본 운동 목록을 넣습니다.
 db.on('populate', (tx) => {
   const t = nowIso();
-  tx.table('exercises').bulkAdd(
-    SEED_EXERCISES.map(([part, name, opts = {}]) => ({
-      id: uuid(), name, part,
-      incrementKg: opts.inc ?? 2.5,
-      repUnit: opts.sec ? 'sec' : 'reps',
-      defaultWeightKg: opts.bw ? 0 : null,
-      favorite: false, archived: false, builtIn: true,
-      createdAt: t, updatedAt: t,
-    })),
-  );
+  tx.table('exercises').bulkAdd(SEED_EXERCISES.map((s) => seedRow(s, t)));
 });
 
-export const TABLES = ['exercises', 'workouts', 'entries', 'sets', 'cardio', 'routines', 'body', 'conditions', 'settings'];
+/** 새로 추가된 기본 운동이 없으면 넣기 (앱 시작·백업 복원 후에 실행, 여러 번 실행해도 안전) */
+export async function ensureAddedExercises() {
+  await db.transaction('rw', db.exercises, async () => {
+    const names = new Set((await db.exercises.toArray()).map((e) => e.name));
+    const t = nowIso();
+    const missing = ADDED_EXERCISES.filter(([, name]) => !names.has(name));
+    if (missing.length) await db.exercises.bulkAdd(missing.map((s) => seedRow(s, t)));
+  });
+}
+
+export const TABLES = ['exercises', 'workouts', 'entries', 'sets', 'cardio', 'routines', 'body', 'conditions', 'settings', 'protein'];
 
 /** 데이터가 바뀌면 화면이 자동으로 다시 그려지게 하는 도우미 */
 export function useLive(fn, deps = [], initial = undefined) {
@@ -289,4 +306,34 @@ export const saveBody = (date, patch) => upsertByDate(db.body, date, patch);
 export const saveCondition = (date, patch) => upsertByDate(db.conditions, date, patch);
 export async function deleteByDate(table, date) {
   await table.where('date').equals(date).delete();
+}
+
+/* ---------- 운동한 날 수 ---------- */
+/** 지금까지 운동한 날짜 수 (유산소, 또는 완료한 세트가 있는 근력 기록이 있는 날) */
+export async function countWorkoutDays() {
+  const doneWids = new Set();
+  await db.sets.each((s) => { if (s.done) doneWids.add(s.workoutId); });
+  const days = new Set();
+  await db.workouts.each((w) => {
+    if (w.type === 'cardio' || doneWids.has(w.id)) days.add(w.date);
+  });
+  return days.size;
+}
+
+/* ---------- 단백질 ---------- */
+export const DEFAULT_PROTEIN_GOAL = 120;
+
+export async function addProtein(date, grams) {
+  const t = nowIso();
+  const list = await db.protein.where('date').equals(date).toArray();
+  const order = list.length ? Math.max(...list.map((p) => p.order)) + 1 : 0;
+  const row = { id: uuid(), date, order, grams, createdAt: t, updatedAt: t };
+  await db.protein.add(row);
+  return row;
+}
+export function updateProtein(id, patch) {
+  return db.protein.update(id, { ...patch, updatedAt: nowIso() });
+}
+export function deleteProtein(id) {
+  return db.protein.delete(id);
 }

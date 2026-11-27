@@ -1,7 +1,7 @@
 // ③ 통계 탭: 주간 운동량, 부위별 세트, 운동별 추이, 개인 최고 기록
 import { html, useState, useEffect, useRef } from '../vendor/preact-htm.mjs';
 import { db, useLive, useExercises, getSetting } from '../db.js';
-import { epley, round1 } from '../progress.js';
+import { epley, round1, isAssisted } from '../progress.js';
 import { bmiLabel, bmiKind } from './daily.js';
 import { todayStr, addDays, parseDate, toDateStr, fmtShort, fmtNum, PARTS, partLabel, toUnit, fmtSetWeight } from '../util.js';
 
@@ -128,12 +128,13 @@ async function loadStats(from, to) {
   };
 }
 
-/** 운동 하나의 날짜별 최고 무게 / 추정 1RM / 볼륨 */
+/** 운동 하나의 날짜별 최고 무게 / 추정 1RM / 볼륨 (보조 운동은 최저 보조 무게) */
 function exerciseSeries(sets) {
   const byDate = {};
   for (const s of sets) {
-    const d = (byDate[s.date] ||= { date: s.date, maxW: 0, e1rm: 0, volume: 0, reps: 0, maxReps: 0 });
+    const d = (byDate[s.date] ||= { date: s.date, maxW: 0, minW: Infinity, e1rm: 0, volume: 0, reps: 0, maxReps: 0 });
     d.maxW = Math.max(d.maxW, s.weightKg || 0);
+    d.minW = Math.min(d.minW, s.weightKg || 0);
     d.e1rm = Math.max(d.e1rm, epley(s.weightKg, s.reps));
     d.volume += (s.weightKg || 0) * (s.reps || 0);
     d.reps += s.reps || 0;
@@ -237,14 +238,19 @@ function ExerciseTrend({ s, exMap, unit = 'kg' }) {
   const ex = exMap[cur];
   const wu = ex?.unit || unit;
   const series = exerciseSeries(s.sets.filter((x) => x.exerciseId === cur));
-  const bodyweight = series.every((d) => d.maxW === 0);
+  const assisted = isAssisted(ex);
+  const bodyweight = !assisted && series.every((d) => d.maxW === 0);
   const sec = ex?.repUnit === 'sec';
-  const metrics = bodyweight
+  const metrics = assisted
+    ? [{ id: 'minW', label: '최저 보조 무게', unit: wu, weight: true }, { id: 'maxReps', label: '최고 횟수', unit: '회' }, { id: 'reps', label: '총 횟수', unit: '회' }]
+    : bodyweight
     ? [{ id: 'maxReps', label: sec ? '최고 시간' : '최고 횟수', unit: sec ? '초' : '회' }, { id: 'reps', label: sec ? '총 시간' : '총 횟수', unit: sec ? '초' : '회' }]
-    : [{ id: 'maxW', label: '최고 무게', unit: wu }, { id: 'e1rm', label: '추정 1RM', unit: wu }, { id: 'volume', label: '볼륨', unit: wu }];
+    : [{ id: 'maxW', label: '최고 무게', unit: wu, weight: true }, { id: 'e1rm', label: '추정 1RM', unit: wu, weight: true }, { id: 'volume', label: '볼륨', unit: wu, weight: true }];
   const m = metrics.find((x) => x.id === metric) ?? metrics[0];
   // 무게 값은 이 운동의 단위(없으면 기본 단위)로 바꿔서 표시
-  const values = series.map((d) => round1(bodyweight ? d[m.id] : toUnit(d[m.id], wu)));
+  const values = series.map((d) => round1(m.weight ? toUnit(d[m.id], wu) : d[m.id]));
+  // 보조 무게는 낮을수록 좋으므로 그래프를 뒤집어 '위로 갈수록 발전'이 되게 함
+  const reverseY = assisted && m.id === 'minW';
 
   return html`
     <h2 class="section-title">운동별 추이</h2>
@@ -264,9 +270,10 @@ function ExerciseTrend({ s, exMap, unit = 'kg' }) {
             tension: 0.25, pointRadius: 4, pointHoverRadius: 6,
           }],
         },
-        options: baseOpts({ scales: { x: { grid: { display: false } }, y: { beginAtZero: m.id === 'volume' || bodyweight } } }),
+        options: baseOpts({ scales: { x: { grid: { display: false } }, y: { beginAtZero: m.id === 'volume' || bodyweight || reverseY, reverse: reverseY } } }),
       })} />
       ${series.length === 1 && html`<p class="hint center">기록이 2번 이상 쌓이면 선으로 이어져요</p>`}
+      ${reverseY && html`<p class="hint">보조 무게는 낮을수록 잘한 거예요. 그래프는 위로 갈수록 보조 무게가 줄어든 거예요. (0 = 맨몸)</p>`}
       ${m.id === 'e1rm' && html`<p class="hint">추정 1RM = 무게 × (1 + 횟수 ÷ 30) · Epley 공식. 한 번에 들 수 있는 최대 무게의 추정치예요.</p>`}
     </div>`;
 }
@@ -277,9 +284,14 @@ function PRList({ exMap }) {
     const best = {};
     await db.sets.each((s) => {
       if (!s.done) return;
-      const b = (best[s.exerciseId] ||= { maxW: -1, maxWDate: '', maxWReps: 0, e1rm: 0, e1rmDate: '', maxReps: 0, maxRepsDate: '', n: 0 });
+      const b = (best[s.exerciseId] ||= {
+        maxW: -1, maxWDate: '', maxWReps: 0, e1rm: 0, e1rmDate: '', maxReps: 0, maxRepsDate: '',
+        minW: Infinity, minWDate: '', minWReps: 0, n: 0,
+      });
       b.n++;
       const w = s.weightKg || 0;
+      // 보조 운동용: 가장 낮은 보조 무게 (같으면 횟수가 많은 쪽)
+      if (w < b.minW || (w === b.minW && s.reps > b.minWReps)) { b.minW = w; b.minWDate = s.date; b.minWReps = s.reps; b.minWUnit = s.unit || 'kg'; }
       if (w > b.maxW || (w === b.maxW && s.reps > b.maxWReps)) { b.maxW = w; b.maxWDate = s.date; b.maxWReps = s.reps; b.unit = s.unit || 'kg'; }
       const e = epley(w, s.reps);
       if (e > b.e1rm) { b.e1rm = e; b.e1rmDate = s.date; }
@@ -303,7 +315,11 @@ function PRList({ exMap }) {
                 <div class="muted small">${ex ? partLabel(ex.part) : ''}</div>
               </div>
               <div class="pr-vals">
-                ${b.maxW > 0
+                ${isAssisted(ex)
+                  ? html`
+                    <div>보조 <b>${fmtSetWeight({ weightKg: b.minW, unit: b.minWUnit })}</b> × ${b.minWReps}${u} <span class="muted small">${fmtShort(b.minWDate)}</span></div>
+                    <div class="muted small">가장 낮은 보조 무게</div>`
+                  : b.maxW > 0
                   ? html`
                     <div><b>${fmtSetWeight({ weightKg: b.maxW, unit: b.unit })}</b> × ${b.maxWReps}${u} <span class="muted small">${fmtShort(b.maxWDate)}</span></div>
                     <div class="muted small">1RM 추정 ${fmtNum(round1(toUnit(b.e1rm, b.unit)))}${b.unit}</div>`

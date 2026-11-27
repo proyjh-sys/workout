@@ -4,7 +4,7 @@ import { html, useState } from '../vendor/preact-htm.mjs';
 import { db, useLive, getSetting } from '../db.js';
 import { TopBar } from '../components.js';
 import { toast } from '../ui.js';
-import { epley, round1 } from '../progress.js';
+import { epley, round1, isAssisted } from '../progress.js';
 import { DEFAULT_GOAL, conditionText, bodyText, mondayOf } from './daily.js';
 import {
   todayStr, addDays, fmtDate, fmtNum, fmtSetWeight, toUnit, partLabel, cardioLabel, rpeLabel, CARDIO_KINDS,
@@ -85,6 +85,15 @@ export async function buildCoachText(days) {
     const u = l.unit || 'kg';
     const e1 = (s) => `${fmtNum(round1(toUnit(epley(s.weightKg, s.reps), u)))}${u}`;
     const bw = ss.every((s) => !s.weightKg);
+    if (isAssisted(ex)) {
+      // 보조 운동: 날짜별 가장 낮은 보조 무게 세트 (같으면 횟수 많은 쪽)
+      const low = (d) => ss.filter((s) => s.date === d)
+        .reduce((a, b) => ((b.weightKg || 0) < (a.weightKg || 0) || ((b.weightKg || 0) === (a.weightKg || 0) && b.reps > a.reps) ? b : a));
+      const lf = low(dates[0]);
+      const ll = low(dates[dates.length - 1]);
+      L.push(`- ${ex?.name}: ${dates.length}회 · 보조 무게(낮을수록 좋음) ${fmtSetWeight(lf)}×${lf.reps} → ${fmtSetWeight(ll)}×${ll.reps}`);
+      continue;
+    }
     L.push(bw
       ? `- ${ex?.name}: ${dates.length}회, 최고 ${Math.max(...ss.map((s) => s.reps))}${ex?.repUnit === 'sec' ? '초' : '회'}`
       : `- ${ex?.name}: ${dates.length}회 · ${fmtSetWeight(f)}×${f.reps} → ${fmtSetWeight(l)}×${l.reps} · 추정 1RM ${e1(f)} → ${e1(l)}`);

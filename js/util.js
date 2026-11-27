@@ -97,11 +97,15 @@ export function rpeLabel(rpe) {
 export const CARDIO_KINDS = [
   { id: 'walk', label: '걷기' },
   { id: 'run', label: '달리기' },
+  { id: 'row', label: '로잉머신' },
+  { id: 'interval', label: '인터벌' },
   { id: 'bike', label: '실내자전거' },
-  { id: 'swim', label: '수영' },
+  { id: 'bike_out', label: '실외자전거' },
   { id: 'other', label: '기타' },
 ];
-export const cardioLabel = (id) => CARDIO_KINDS.find((k) => k.id === id)?.label ?? id;
+// 예전 버전에서 쓰던 종류 (기존 기록 표시용)
+const OLD_CARDIO_KINDS = { swim: '수영' };
+export const cardioLabel = (id) => CARDIO_KINDS.find((k) => k.id === id)?.label ?? OLD_CARDIO_KINDS[id] ?? id;
 
 export function vibrate() {
   try { navigator.vibrate?.(15); } catch {}

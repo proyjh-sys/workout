@@ -1,6 +1,6 @@
 // 앱 시작점: 하단 탭과 화면 전환
 import { html, render } from './vendor/preact-htm.mjs';
-import { requestPersistence } from './db.js';
+import { requestPersistence, ensureAddedExercises } from './db.js';
 import { useUI, setTab, Overlays, toast } from './ui.js';
 import { TodayView } from './views/today.js';
 import { HistoryView } from './views/history.js';
@@ -11,6 +11,7 @@ import { CardioView } from './views/cardio.js';
 import { RoutinesView, RoutineEditor } from './views/routines.js';
 import { GoalsView } from './views/goals.js';
 import { AIExportView } from './views/aiexport.js';
+import { ProteinView } from './views/protein.js';
 
 const TABS = [
   { id: 'today', label: '오늘', icon: '<path d="M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/><circle cx="12" cy="12" r="4"/>' },
@@ -26,6 +27,7 @@ function App() {
   let screen;
   if (r?.name === 'strength') screen = html`<${StrengthView} workoutId=${r.workoutId} key=${r.workoutId} />`;
   else if (r?.name === 'cardio') screen = html`<${CardioView} workoutId=${r.workoutId} date=${r.date} key=${r.workoutId || 'new' + r.date} />`;
+  else if (r?.name === 'protein') screen = html`<${ProteinView} date=${r.date} key=${'p' + r.date} />`;
   else if (r?.name === 'exercises') screen = html`<${ExercisesView} />`;
   else if (r?.name === 'routines') screen = html`<${RoutinesView} />`;
   else if (r?.name === 'goals') screen = html`<${GoalsView} />`;
@@ -52,6 +54,7 @@ function App() {
 
 render(html`<${App} />`, document.getElementById('app'));
 requestPersistence();
+ensureAddedExercises().catch((e) => console.warn('기본 운동 추가 실패', e));
 
 // 오프라인 사용을 위한 서비스 워커 등록 + 업데이트 알림
 if ('serviceWorker' in navigator) {

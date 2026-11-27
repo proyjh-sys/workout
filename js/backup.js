@@ -1,5 +1,5 @@
 // 백업(JSON) · 복원 · CSV 내보내기
-import { db, TABLES, SCHEMA_VERSION, useLive, setSetting } from './db.js';
+import { db, TABLES, SCHEMA_VERSION, useLive, setSetting, ensureAddedExercises } from './db.js';
 import { todayStr, toDateStr, daysBetween, nowIso, partLabel, cardioLabel, rpeLabel, toUnit } from './util.js';
 import { toast } from './ui.js';
 
@@ -76,6 +76,7 @@ export async function restoreBackup(obj) {
     const best = [keep, restored, obj.exportedAt].filter(Boolean).sort().pop();
     if (best) await db.settings.put({ key: 'lastBackupAt', value: best, updatedAt: nowIso() });
   });
+  await ensureAddedExercises();
 }
 
 // 옛날 버전 백업을 현재 구조로 바꾸는 곳 (구조가 바뀌면 여기에 추가)

@@ -10,6 +10,7 @@ export const SEED_EXERCISES = [
   ['chest', '케이블 크로스오버'],
   ['chest', '딥스', { bw: true }],
   ['chest', '푸시업', { bw: true }],
+  ['chest', 'Assisted DIP', { inc: 5 }],
 
   ['back', '데드리프트', { inc: 5 }],
   ['back', '랫풀다운'],
@@ -19,6 +20,7 @@ export const SEED_EXERCISES = [
   ['back', '시티드 케이블 로우'],
   ['back', '티바 로우'],
   ['back', '백 익스텐션', { bw: true }],
+  ['back', 'Assisted Chin-up', { inc: 5 }],
 
   ['legs', '스쿼트', { inc: 5 }],
   ['legs', '레그 프레스', { inc: 5 }],
@@ -51,4 +53,10 @@ export const SEED_EXERCISES = [
   ['core', '케이블 크런치'],
   ['core', '러시안 트위스트', { bw: true }],
   ['core', '앱 롤아웃', { bw: true }],
+];
+
+// 나중에 추가된 기본 운동: 이미 쓰고 있는 기기(옛 데이터베이스)에도 없으면 넣어 줍니다.
+export const ADDED_EXERCISES = [
+  ['chest', 'Assisted DIP', { inc: 5 }],
+  ['back', 'Assisted Chin-up', { inc: 5 }],
 ];

@@ -12,6 +12,9 @@
   --strength-soft: #e3ebff;
   --cardio: #10a35a;
   --cardio-soft: #dcf5e7;
+  --orange: #ea6a0c;
+  --protein: #c2410c;
+  --protein-soft: #ffeddc;
   --danger: #dc2626;
   --warn-bg: #fff4d6;
   --warn-text: #8a5a00;
@@ -36,6 +39,9 @@
     --strength-soft: #1f2d4d;
     --cardio: #2fcf7f;
     --cardio-soft: #143526;
+    --orange: #ff9a3c;
+    --protein: #ff9a3c;
+    --protein-soft: #3a2614;
     --danger: #f26363;
     --warn-bg: #3a2f12;
     --warn-text: #ffd36b;
@@ -393,3 +399,16 @@ main.no-tabs { padding-bottom: calc(var(--safe-b) + 24px); }
 .bmi-badge.low, .bmi-badge.warn { background: var(--warn-bg); color: var(--warn-text); }
 .bmi-badge.high { background: #fde2e2; color: #b42318; }
 @media (prefers-color-scheme: dark) { .bmi-badge.high { background: #3b1717; color: #ff8a8a; } }
+
+/* ===== 오늘 탭: 운동 횟수 ===== */
+.title-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.workout-count { font-size: 13px; font-weight: 700; color: var(--orange); white-space: nowrap; }
+
+/* ===== 단백질 기록 ===== */
+.big-btn.protein.secondary { color: var(--protein); min-height: 50px; font-size: 16px; }
+.goal-fill.protein { background: var(--protein); }
+.protein-total { font-size: 30px; font-weight: 800; color: var(--protein); }
+.protein-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.protein-row:first-of-type { border-top: 0; }
+.protein-no { width: 36px; font-weight: 700; color: var(--muted); }
+.protein-row .stepper { flex: 1; }

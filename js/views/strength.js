@@ -111,12 +111,14 @@ function EntryCard({ entry, ex, sets, workout }) {
 
   const accept = async () => {
     vibrate();
-    for (const s of sets.filter((s) => !s.done && s.weightKg < sugg.toKg - 0.01)) {
+    // 보조 운동은 무게를 낮추고, 일반 운동은 올립니다
+    const needs = (s) => (sugg.assisted ? s.weightKg > sugg.toKg + 0.01 : s.weightKg < sugg.toKg - 0.01);
+    for (const s of sets.filter((s) => !s.done && needs(s))) {
       await updateSet(s.id, { weightKg: sugg.toKg, unit: sugg.unit });
     }
-    await updateEntry(entry.id, { progression: { status: 'accepted', toKg: sugg.toKg, unit: sugg.unit } });
+    await updateEntry(entry.id, { progression: { status: 'accepted', toKg: sugg.toKg, unit: sugg.unit, assisted: !!sugg.assisted } });
   };
-  const ignore = () => updateEntry(entry.id, { progression: { status: 'ignored', toKg: sugg.toKg, unit: sugg.unit } });
+  const ignore = () => updateEntry(entry.id, { progression: { status: 'ignored', toKg: sugg.toKg, unit: sugg.unit, assisted: !!sugg.assisted } });
   const showSugg = sugg && !entry.progression && firstPending;
 
   return html`
@@ -137,13 +139,15 @@ function EntryCard({ entry, ex, sets, workout }) {
 
       ${showSugg && html`
         <div class="suggest-box">
-          <div class="sb-text">💡 지난번 모든 세트 ${sugg.target}${unit} 달성! 오늘 <b>${fmtWeight(sugg.toKg, sugg.unit)}</b> 해볼까요?</div>
+          <div class="sb-text">💡 지난번 모든 세트 ${sugg.target}${unit} 달성! ${sugg.assisted
+            ? html`오늘은 보조 무게를 줄여 <b>${fmtWeight(sugg.toKg, sugg.unit)}</b> 해볼까요?`
+            : html`오늘 <b>${fmtWeight(sugg.toKg, sugg.unit)}</b> 해볼까요?`}</div>
           <div class="sb-actions">
             <button class="btn primary small" onClick=${accept}>수락</button>
             <button class="btn small" onClick=${ignore}>무시</button>
           </div>
         </div>`}
-      ${entry.progression?.status === 'accepted' && html`<div class="sb-done">⬆ 증량 적용: ${fmtWeight(entry.progression.toKg, entry.progression.unit || 'kg')}</div>`}
+      ${entry.progression?.status === 'accepted' && html`<div class="sb-done">${entry.progression.assisted ? '⬇ 보조 무게 감소' : '⬆ 증량 적용'}: ${fmtWeight(entry.progression.toKg, entry.progression.unit || 'kg')}</div>`}
 
       <div class="sets">
         ${sets.map((s, i) =>

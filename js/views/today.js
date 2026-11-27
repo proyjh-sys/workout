@@ -1,9 +1,11 @@
 // ① 오늘 탭
 import { html, useState } from '../vendor/preact-htm.mjs';
 import { DailyPanel, WeeklyGoalCard, bodyText, conditionText } from './daily.js';
-import { db, useLive, useExercises, createWorkout, lastWorkoutBefore, loadWorkoutDetails, getSetting } from '../db.js';
+import {
+  db, useLive, useExercises, createWorkout, lastWorkoutBefore, loadWorkoutDetails, getSetting, countWorkoutDays, DEFAULT_PROTEIN_GOAL,
+} from '../db.js';
 import { go, setTab } from '../ui.js';
-import { todayStr, fmtDate, daysBetween } from '../util.js';
+import { todayStr, fmtDate, daysBetween, fmtNum } from '../util.js';
 import { WorkoutSummary } from '../components.js';
 import { useBackupStatus } from '../backup.js';
 
@@ -17,6 +19,10 @@ export function startCardio(date = todayStr()) {
   go({ name: 'cardio', date });
 }
 
+export function startProtein(date = todayStr()) {
+  go({ name: 'protein', date });
+}
+
 export function openWorkout(w) {
   if (w.type === 'strength') go({ name: 'strength', workoutId: w.id });
   else go({ name: 'cardio', workoutId: w.id, date: w.date });
@@ -28,12 +34,15 @@ export function TodayView() {
   const data = useLive(async () => {
     const todays = await db.workouts.where('date').equals(today).toArray();
     const last = await lastWorkoutBefore(today);
-    return { todays: await loadWorkoutDetails(todays), last };
+    const protein = (await db.protein.where('date').equals(today).toArray()).reduce((n, p) => n + (Number(p.grams) || 0), 0);
+    const proteinGoal = await getSetting('proteinGoal', DEFAULT_PROTEIN_GOAL);
+    const workoutDays = await countWorkoutDays();
+    return { todays: await loadWorkoutDetails(todays), last, protein, proteinGoal, workoutDays };
   }, [today]);
   const backup = useBackupStatus();
 
   if (!data) return html`<div class="page"></div>`;
-  const { todays, last } = data;
+  const { todays, last, protein, proteinGoal, workoutDays } = data;
 
   // 마지막 기록과 반대 종류를 제안 (기록이 없으면 근력)
   const suggest = last?.type === 'strength' ? 'cardio' : 'strength';
@@ -54,7 +63,10 @@ export function TodayView() {
 
   return html`
     <div class="page">
-      <h1 class="page-title">${fmtDate(today)}</h1>
+      <h1 class="page-title title-row">
+        <span>${fmtDate(today)}</span>
+        <span class="workout-count">${workoutDays}번 운동 완료</span>
+      </h1>
 
       ${backup?.needReminder && html`
         <div class="banner warn" onClick=${() => setTab('settings')}>
@@ -65,6 +77,10 @@ export function TodayView() {
         <div class="suggest-text">${doneToday ? '오늘도 수고했어요! 추가로 기록할 수 있어요.' : reason}</div>
         <div class="big-btn-row">
           ${suggest === 'strength' ? [strengthBtn, cardioBtn] : [cardioBtn, strengthBtn]}
+          <button class="big-btn protein secondary" onClick=${() => startProtein()}>
+            <span class="big-btn-icon">🥚</span><span>단백질기록</span>
+            ${protein > 0 && html`<span class="muted small">${fmtNum(protein)} / ${proteinGoal}g</span>`}
+          </button>
         </div>
       </section>
 

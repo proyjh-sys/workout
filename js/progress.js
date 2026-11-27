@@ -15,6 +15,9 @@ const roundTo = (n, step) => Math.round(n / step) * step;
 
 export const DEFAULT_TARGET_REPS = 10;
 
+/** 보조(Assisted) 운동: 무게가 '도움받는 무게'라서 낮을수록 잘한 것 */
+export const isAssisted = (ex) => /assisted|어시스트/i.test(ex?.name ?? '');
+
 /**
  * 증량 제안: 지난번에 모든 세트가 목표 횟수를 채웠으면 '최고 무게 + 증량 폭'을 제안
  * 목표 횟수는 지난번 루틴 목표 → 이번 루틴 목표 → 운동별 기본 목표(기본 10회) 순으로 사용
@@ -28,6 +31,7 @@ export async function progressionFor(entry, ex, workout) {
   const targetSets = lastEntry?.targetSets ?? 0;
   const sets = last.sets;
   if (sets.length < targetSets) return null;
+  if (isAssisted(ex)) return assistedProgression(sets, ex, target, last.date);
   const topSet = sets.reduce((a, b) => ((b.weightKg || 0) > (a.weightKg || 0) ? b : a));
   const top = topSet.weightKg || 0;
   if (top <= 0) return null; // 맨몸 운동은 제안하지 않음
@@ -42,6 +46,25 @@ export async function progressionFor(entry, ex, workout) {
   return { fromKg: top, toKg, toValue: toKg, unit, target, lastDate: last.date };
 }
 
+/**
+ * 보조 운동의 증량 제안 = 보조 무게 줄이기.
+ * 지난번 가장 가벼운(가장 어려운) 세트 기준으로 '증량 폭'만큼 뺀 무게를 제안. 0 이하가 되면 맨몸(0kg).
+ */
+function assistedProgression(sets, ex, target, lastDate) {
+  const weighted = sets.filter((s) => (s.weightKg || 0) > 0);
+  if (!weighted.length) return null; // 이미 맨몸으로 하고 있음
+  if (!sets.every((s) => s.reps >= target)) return null;
+  const lowSet = weighted.reduce((a, b) => (b.weightKg < a.weightKg ? b : a));
+  const low = lowSet.weightKg;
+  const unit = lowSet.unit || 'kg';
+  if (unit === 'lb') {
+    const toLb = Math.max(0, roundTo(toUnit(low, 'lb') - (ex.incrementLb || 5), 0.5));
+    return { fromKg: low, toKg: fromUnit(toLb, 'lb'), toValue: toLb, unit, target, lastDate, assisted: true };
+  }
+  const toKg = Math.max(0, roundTo(low - (ex.incrementKg || 2.5), 0.25));
+  return { fromKg: low, toKg, toValue: toKg, unit, target, lastDate, assisted: true };
+}
+
 /** 세트 완료 시 개인 최고 기록인지 확인 (첫 기록은 제외) */
 export async function checkPR(set, ex) {
   const prev = await db.sets
@@ -52,6 +75,18 @@ export async function checkPR(set, ex) {
   // 처음 하는 운동(예전 운동일의 기록이 없음)은 알리지 않음
   if (!prev.some((s) => s.workoutId !== set.workoutId)) return null;
   const name = ex?.name ?? '';
+  if (isAssisted(ex)) {
+    // 보조 운동: 보조 무게가 지금까지보다 낮으면 최고 기록, 같은 최저 무게에서 횟수가 늘어도 기록
+    const w = set.weightKg || 0;
+    const u = set.unit || 'kg';
+    const minW = Math.min(...prev.map((s) => s.weightKg || 0));
+    if (w < minW - 0.01) return { kind: w === 0 ? '첫 맨몸 성공' : '최저 보조 무게', text: `${name} ${fmtWeight(w, u)}` };
+    if (w <= minW + 0.01) {
+      const maxR = Math.max(...prev.filter((s) => (s.weightKg || 0) <= minW + 0.01).map((s) => s.reps || 0));
+      if (set.reps > maxR) return { kind: '최고 횟수', text: `${name} ${fmtWeight(w, u)} × ${set.reps}회` };
+    }
+    return null;
+  }
   if ((set.weightKg || 0) > 0) {
     const maxW = Math.max(...prev.map((s) => s.weightKg || 0));
     const u = set.unit || 'kg';
